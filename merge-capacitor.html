@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>GPO Local Pages Merge Tool</title>
+ <style>
+  body {
+    font-family: Arial, sans-serif;
+    margin: 40px;
+    color: #111827;
+  }
+
+  .container {
+    width: 100%;
+  }
+
+  .container-inner {
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+
+  h1 {
+    margin-bottom: 10px;
+  }
+
+  p {
+    margin-bottom: 10px;
+  }
+
+  textarea {
+    width: 100%;
+    height: 250px;
+    font-family: monospace;
+    font-size: 14px;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-sizing: border-box;
+    margin-bottom: 20px;
+  }
+
+  select {
+    border-radius: 5px;
+    margin-top: 5px;
+    width: 150px;
+    padding: 4px 6px;
+  }
+
+  #output {
+    white-space: pre-wrap;
+    border: 1px solid #ccc;
+    padding: 20px;
+    margin-top: 20px;
+    background: #f7f7f7;
+    border-radius: 6px;
+    line-height: 1.6;
+  }
+
+  #warnings {
+    max-width: 900px;
+    border-radius: 6px;
+    box-sizing: border-box;
+  }
+
+  .btn {
+    border-radius: 5px;
+    padding: 8px 14px;
+    font-size: 14px;
+    cursor: pointer;
+    margin-right: 8px;
+    margin-top: 10px;
+  }
+
+  .btn-run {
+    background-color: #ff9327;
+    color: white;
+    border: none;
+  }
+
+  .btn-append {
+    background-color: #0c98e4;
+    color: white;
+    border: none;
+  }
+
+  .btn-copy {
+    background-color: white;
+    color: #0c98e4;
+    border: 1px solid #0c98e4;
+  }
+
+  .btn-clear {
+    background-color: #e5e7eb;
+    color: #111827;
+    border: none;
+  }
+
+  .btn-run:hover {
+    background-color: #e78117;
+  }
+
+  .btn-append:hover {
+    background-color: #0a86c9;
+  }
+
+  .btn-copy:hover {
+    background-color: #eff6ff;
+  }
+
+  .btn-clear:hover {
+    background-color: #d1d5db;
+  }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+  <div class="container-inner">
+
+<h1>Local Page Merge Tool</h1>
+
+<p>Paste Dynamic Content:</p>
+
+<textarea id="input"></textarea>
+
+<br><br>
+
+<label for="versionCount"><strong>Versions</strong></label><br>
+<select style="border-radius:5px;margin-top:5px;width:150px;" id="versionCount">
+  <option value="1" selected>1 Version</option>
+  <option value="2">2 Versions</option>
+  <option value="3">3 Versions</option>
+  <option value="4">4 Versions</option>
+  <option value="5">5 Versions</option>
+  <option value="6">6 Versions</option>
+  <option value="7">7 Versions</option>
+  <option value="8">8 Versions</option>
+  <option value="9">9 Versions</option>
+  <option value="10">10 Versions</option>
+</select>
+<br><br>
+<button class="btn btn-run" onclick="generate()">Run</button>
+<button class="btn btn-append" onclick="appendWithKeys()">Append With Keys</button>
+<button class="btn btn-copy" onclick="copyOutput()">Copy Output</button>
+<button class="btn btn-clear" onclick="clearAll()">Clear</button>
+
+<div id="warnings" style="display:none; margin-top:20px; padding:16px; border:1px solid #d97706; background:#fff7ed; color:#9a3412;"></div>
+
+<h2>Generated Static Output</h2>
+
+<div id="output"></div>
+
+<script>
+let lastGeneratedVersions = [];
+let showingKeys = false;
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function pickRandom(arr) {
+  if (!arr || !arr.length) return "";
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function countBraceRuns(text) {
+  const runs = [];
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] === "{" || text[i] === "}") {
+      const char = text[i];
+      let count = 1;
+      i++;
+
+      while (i < text.length && text[i] === char) {
+        count++;
+        i++;
+      }
+
+      runs.push({ char, count });
+    } else {
+      i++;
+    }
+  }
+
+  return runs;
+}
+
+function stripDoubleBraceVariables(text) {
+  return text.replace(/\{\{[^{}]+\}\}/g, "");
+}
+
+function parseInput(input) {
+  const lines = input.split(/\r?\n/);
+  const fields = {};
+  const warnings = [];
+
+  const seenChunksByBlock = {};
+  const chunkSequenceByBlock = {};
+  const chunkLineRefsByBlock = {};
+  const orderedStructure = [];
+
+  lines.forEach((rawLine, index) => {
+    const lineNumber = index + 1;
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) return;
+
+    const labelMatch = rawLine.match(/^\[([^\]]+)\](.*)$/);
+
+    if (!labelMatch) {
+      warnings.push(`Line ${lineNumber}: missing or malformed key at the start of the line.`);
+      return;
+    }
+
+    const label = labelMatch[1].trim();
+    const afterBracket = labelMatch[2];
+    const keyRef = `[${label}]`;
+
+    // Check #2: double square brackets
+    if (rawLine.includes("[[") || rawLine.includes("]]")) {
+      warnings.push(`Line ${lineNumber} ${keyRef}: found double square brackets ([[ or ]]).`);
+    }
+
+    // Check #5: exactly one space after closing bracket
+    const spacingMatch = rawLine.match(/^\[[^\]]+\](\s*)(.*)$/);
+    if (spacingMatch) {
+      const spacing = spacingMatch[1];
+      const remaining = spacingMatch[2];
+
+      if (remaining.length > 0 && spacing !== " ") {
+        warnings.push(`Line ${lineNumber} ${keyRef}: there must be exactly one space after the closing ] bracket.`);
+      }
+    }
+
+    const value = afterBracket.replace(/^\s*/, "");
+
+    if (!fields[label]) {
+      fields[label] = [];
+    }
+    fields[label].push(value);
+
+    // Track structure order for title/text validation
+    const titleMatch = label.match(/^content-title-(\d+)$/);
+    if (titleMatch) {
+      orderedStructure.push({
+        type: "title",
+        blockNum: Number(titleMatch[1]),
+        lineNumber,
+        keyRef
+      });
+    }
+
+    const textMatch = label.match(/^content-text-(\d+)-(\d+)$/);
+    if (textMatch) {
+      orderedStructure.push({
+        type: "text",
+        blockNum: Number(textMatch[1]),
+        chunkNum: Number(textMatch[2]),
+        lineNumber,
+        keyRef
+      });
+    }
+
+    // Check #3: triple curly braces
+    if (value.includes("{{{") || value.includes("}}}")) {
+      warnings.push(`Line ${lineNumber} ${keyRef}: found triple curly braces ({{{ or }}}).`);
+    }
+
+    // Check #4: single curly braces
+    const braceRuns = countBraceRuns(value);
+    braceRuns.forEach(run => {
+      if (run.count === 1) {
+        warnings.push(`Line ${lineNumber} ${keyRef}: found a single curly brace (${run.char}). Variables must use double braces.`);
+      }
+    });
+
+    // Check #6: City / ST / State without braces
+    const stripped = stripDoubleBraceVariables(value);
+    if (/\bCity\b/.test(stripped)) {
+      warnings.push(`Line ${lineNumber} ${keyRef}: found "City" without double curly braces.`);
+    }
+    if (/\bST\b/.test(stripped)) {
+      warnings.push(`Line ${lineNumber} ${keyRef}: found "ST" without double curly braces.`);
+    }
+    if (/\bState\b/.test(stripped)) {
+      warnings.push(`Line ${lineNumber} ${keyRef}: found "State" without double curly braces.`);
+    }
+
+    // Check #1: collect content-text chunk order data
+    const textKeyMatch = label.match(/^content-text-(\d+)-(\d+)$/);
+    if (textKeyMatch) {
+      const blockNum = Number(textKeyMatch[1]);
+      const chunkNum = Number(textKeyMatch[2]);
+
+      if (!seenChunksByBlock[blockNum]) {
+        seenChunksByBlock[blockNum] = new Set();
+      }
+
+      if (!chunkSequenceByBlock[blockNum]) {
+        chunkSequenceByBlock[blockNum] = [];
+      }
+
+      if (!chunkLineRefsByBlock[blockNum]) {
+        chunkLineRefsByBlock[blockNum] = [];
+      }
+
+      seenChunksByBlock[blockNum].add(chunkNum);
+      chunkSequenceByBlock[blockNum].push(chunkNum);
+      chunkLineRefsByBlock[blockNum].push({
+        lineNumber,
+        keyRef,
+        chunkNum
+      });
+    }
+  });
+
+  // Final sequential validation for each content-text block
+  Object.keys(chunkSequenceByBlock).forEach(blockKey => {
+    const blockNum = Number(blockKey);
+    const fullSequence = chunkSequenceByBlock[blockNum];
+    const lineRefs = chunkLineRefsByBlock[blockNum];
+
+    // Compress consecutive duplicates
+    const firstAppearanceSequence = [];
+    const firstAppearanceRefs = [];
+
+    fullSequence.forEach((chunkNum, index) => {
+      if (
+        firstAppearanceSequence.length === 0 ||
+        firstAppearanceSequence[firstAppearanceSequence.length - 1] !== chunkNum
+      ) {
+        firstAppearanceSequence.push(chunkNum);
+        firstAppearanceRefs.push(lineRefs[index]);
+      }
+    });
+
+    // Rule 1: sequence must start at 1
+    if (firstAppearanceSequence.length > 0 && firstAppearanceSequence[0] !== 1) {
+      const ref = firstAppearanceRefs[0];
+      warnings.push(
+        `Line ${ref.lineNumber} ${ref.keyRef}: content-text-${blockNum} must start with chunk ${blockNum}-1, not ${blockNum}-${ref.chunkNum}.`
+      );
+    }
+
+    // Rule 2: first break in sequence only
+    for (let index = 0; index < firstAppearanceSequence.length; index++) {
+      const chunkNum = firstAppearanceSequence[index];
+      const expectedChunk = index + 1;
+      const ref = firstAppearanceRefs[index];
+
+      if (chunkNum !== expectedChunk) {
+        warnings.push(
+          `Line ${ref.lineNumber} ${ref.keyRef}: out-of-order text chunk. Expected content-text-${blockNum}-${expectedChunk} at this point, but found content-text-${blockNum}-${chunkNum}.`
+        );
+        break;
+      }
+    }
+
+    // Rule 3: missing chunk numbers should still warn
+    const uniqueChunks = Array.from(seenChunksByBlock[blockNum]).sort((a, b) => a - b);
+    const maxChunk = uniqueChunks[uniqueChunks.length - 1];
+
+    for (let i = 1; i <= maxChunk; i++) {
+      if (!seenChunksByBlock[blockNum].has(i)) {
+        warnings.push(`Block content-text-${blockNum}: missing chunk number ${i} in the sequence.`);
+      }
+    }
+  });
+
+  // Validate that each content-title-X matches the next content-text block that follows it
+  for (let i = 0; i < orderedStructure.length; i++) {
+    const item = orderedStructure[i];
+
+    if (item.type !== "title") continue;
+
+    let nextTextBlockNum = null;
+    let nextTextRef = null;
+
+    for (let j = i + 1; j < orderedStructure.length; j++) {
+      const nextItem = orderedStructure[j];
+
+      if (nextItem.type === "text") {
+        nextTextBlockNum = nextItem.blockNum;
+        nextTextRef = nextItem;
+        break;
+      }
+    }
+
+    if (nextTextBlockNum !== null && item.blockNum !== nextTextBlockNum) {
+      warnings.push(
+        `Line ${item.lineNumber} ${item.keyRef}: title number does not match the following text block. Expected content-title-${nextTextBlockNum} before ${nextTextRef.keyRef}, but found content-title-${item.blockNum}.`
+      );
+    }
+  }
+
+  return { fields, warnings };
+}
+
+function buildVersion(fields) {
+  const versionData = {
+    topFields: {
+      title: pickRandom(fields["title"]),
+      description: pickRandom(fields["description"]),
+      h1: pickRandom(fields["header-h1"]),
+      headerText: pickRandom(fields["header-text-1"])
+    },
+    blocks: []
+  };
+
+  let block = 1;
+  let safety = 1000;
+
+  while (safety-- > 0) {
+    const titleLabel = `content-title-${block}`;
+    const titleValue = pickRandom(fields[titleLabel]);
+
+    let chunk = 1;
+    let sectionParts = [];
+    let foundAnyChunk = false;
+
+    while (chunk <= 1000) {
+      const textLabel = `content-text-${block}-${chunk}`;
+      const textValue = pickRandom(fields[textLabel]);
+
+      if (!textValue) break;
+
+      sectionParts.push(textValue);
+      foundAnyChunk = true;
+      chunk++;
+    }
+
+    if (!titleValue && !foundAnyChunk) {
+      block++;
+
+      const futureTitleExists = fields[`content-title-${block}`];
+      const futureTextExists = Object.keys(fields).some(key => key.startsWith(`content-text-${block}-`));
+
+      if (!futureTitleExists && !futureTextExists) {
+        break;
+      } else {
+        continue;
+      }
+    }
+
+    versionData.blocks.push({
+      blockNumber: block,
+      title: titleValue || "",
+      text: sectionParts.join(" ").trim()
+    });
+
+    block++;
+  }
+
+  return versionData;
+}
+
+function renderVersion(versionData, withKeys = false) {
+  let htmlOutput = "";
+
+  htmlOutput += "<strong>Title:</strong> " + escapeHtml(versionData.topFields.title) + "<br><br>";
+  htmlOutput += "<strong>Meta Description:</strong> " + escapeHtml(versionData.topFields.description) + "<br><br>";
+  htmlOutput += "<strong>H1:</strong> " + escapeHtml(versionData.topFields.h1) + "<br><br>";
+  htmlOutput += "<strong>Header Text:</strong> " + escapeHtml(versionData.topFields.headerText) + "<br><br>";
+
+  versionData.blocks.forEach(block => {
+    if (block.title) {
+      const titlePrefix = withKeys ? `[content-title-${block.blockNumber}] ` : "";
+      htmlOutput += "<strong>" + escapeHtml(titlePrefix + block.title) + "</strong><br><br>";
+    }
+
+    if (block.text) {
+      const textPrefix = withKeys ? `[content-text-${block.blockNumber}] ` : "";
+      htmlOutput += escapeHtml(textPrefix + block.text) + "<br><br>";
+    }
+  });
+
+  return htmlOutput;
+}
+
+function renderAllVersions(withKeys = false) {
+  if (!lastGeneratedVersions.length) return "";
+
+  let combinedHtml = "";
+
+  lastGeneratedVersions.forEach((version, index) => {
+    if (lastGeneratedVersions.length > 1) {
+      combinedHtml += `<div style="margin-bottom:40px;">`;
+      combinedHtml += `<div style="font-size:20px; font-weight:bold; margin-bottom:16px;">Version ${index + 1}</div>`;
+      combinedHtml += renderVersion(version, withKeys);
+      combinedHtml += `</div>`;
+
+      if (index < lastGeneratedVersions.length - 1) {
+        combinedHtml += `<hr style="margin:30px 0;">`;
+      }
+    } else {
+      combinedHtml = renderVersion(version, withKeys);
+    }
+  });
+
+  return combinedHtml;
+}
+
+function showWarnings(warnings) {
+  const warningBox = document.getElementById("warnings");
+
+  if (!warnings.length) {
+    warningBox.style.display = "none";
+    warningBox.innerHTML = "";
+    return;
+  }
+
+  const warningHtml = `
+    <strong>Warnings found:</strong>
+    <ul style="margin-top:10px; padding-left:20px;">
+      ${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join("")}
+    </ul>
+  `;
+
+  warningBox.style.display = "block";
+  warningBox.innerHTML = warningHtml;
+}
+
+function generate() {
+  const input = document.getElementById("input").value;
+  const versionCount = Number(document.getElementById("versionCount").value || 1);
+  const outputEl = document.getElementById("output");
+
+  if (!input.trim()) {
+    showWarnings(["Please paste dynamic content into the input field."]);
+    outputEl.innerHTML = "";
+    lastGeneratedVersions = [];
+    showingKeys = false;
+    return;
+  }
+
+  const { fields, warnings } = parseInput(input);
+
+  // Always refresh warning state first
+  showWarnings(warnings);
+
+  // Block output if warnings exist
+  if (warnings.length > 0) {
+    outputEl.innerHTML = "";
+    lastGeneratedVersions = [];
+    showingKeys = false;
+    return;
+  }
+
+  lastGeneratedVersions = [];
+  showingKeys = false;
+
+  for (let i = 0; i < versionCount; i++) {
+    lastGeneratedVersions.push(buildVersion(fields));
+  }
+
+  outputEl.innerHTML = renderAllVersions(false);
+}
+
+function appendWithKeys() {
+  const outputEl = document.getElementById("output");
+
+  if (!lastGeneratedVersions.length) {
+    alert("Run the tool first so there is output to update.");
+    return;
+  }
+
+  showingKeys = true;
+  outputEl.innerHTML = renderAllVersions(true);
+}
+
+function copyOutput() {
+  const text = document.getElementById("output").innerText;
+
+  if (!text.trim()) {
+    alert("There is no output to copy yet.");
+    return;
+  }
+
+  navigator.clipboard.writeText(text)
+    .then(() => alert("Output copied!"))
+    .catch(() => alert("Copy failed. Please copy manually."));
+}
+
+function clearAll() {
+  document.getElementById("input").value = "";
+  document.getElementById("output").innerHTML = "";
+  document.getElementById("warnings").style.display = "none";
+  document.getElementById("warnings").innerHTML = "";
+  document.getElementById("versionCount").value = "1";
+
+  lastGeneratedVersions = [];
+  showingKeys = false;
+}
+
+    </script>
+   </div>
+  </div>
+</body>
+</html>
